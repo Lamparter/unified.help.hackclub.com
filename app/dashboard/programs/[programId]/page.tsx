@@ -1,4 +1,5 @@
-import { getProgram } from "@/app/lib/data";
+import { getProgram, getUserAuthStatus } from "@/app/lib/data";
+import NotLoggedIn from "@/app/ui/not-logged-in";
 import ProgramUI from "@/app/ui/program-home";
 import { Metadata } from "next";
 
@@ -28,6 +29,8 @@ export default async function ProgramPage({
 }: {
   params: Promise<{ programId: string }>;
 }) {
+  const authStatus = await getUserAuthStatus();
+  if (authStatus.status === "unauthenticated") return <NotLoggedIn />;
   const { programId } = await params;
   return <ProgramUI programId={programId} />;
 }

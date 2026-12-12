@@ -1,9 +1,12 @@
-import { canCreateManagedProgram } from "@/app/lib/data";
+import { canCreateManagedProgram, getUserAuthStatus } from "@/app/lib/data";
+import NotLoggedIn from "@/app/ui/not-logged-in";
 import { Card } from "@heroui/react";
 import { ArrowRightIcon, SparklesIcon } from "lucide-react";
 import Link from "next/link";
 
 export default async function AddProgram() {
+  const authStatus = await getUserAuthStatus();
+  if (authStatus.status === "unauthenticated") return <NotLoggedIn />;
   const allowedManaged = await canCreateManagedProgram();
 
   return (
