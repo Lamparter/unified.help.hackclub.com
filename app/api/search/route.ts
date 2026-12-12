@@ -53,7 +53,12 @@ export async function GET(req: NextRequest) {
       take: SIDEBAR_RESULT_LIMIT,
     }),
     prisma.program.findMany({
-      where: { name: { contains: searchTerm, mode: "insensitive" } },
+      where: {
+        OR: [
+          { channelId: searchTerm },
+          { name: { contains: searchTerm, mode: "insensitive" } },
+        ],
+      },
       orderBy: { name: "asc" },
       take: SIDEBAR_RESULT_LIMIT,
     }),
