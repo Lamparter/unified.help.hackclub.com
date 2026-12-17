@@ -6,7 +6,7 @@
 
 import { Fragment, ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, HashIcon } from "lucide-react";
 import { Skeleton } from "@heroui/react";
 import {
   resolveSlackUser,
@@ -22,6 +22,11 @@ import type {
 const SLACK_WORKSPACE_URL =
   process.env["NEXT_PUBLIC_SLACK_WORKSPACE_URL"] ??
   "https://hackclub.enterprise.slack.com";
+
+// Mentions render as small tinted pills. They use currentColor so they blend
+// into both the accent and default message bubbles.
+const MENTION_PILL =
+  "inline-flex items-center gap-1 align-baseline rounded-full bg-current/10 py-px pl-1 pr-2 text-[0.92em] font-medium leading-5 no-underline ring-1 ring-inset ring-current/15 transition-colors hover:bg-current/20";
 
 // ---------- Types ----------
 
@@ -279,9 +284,20 @@ function parseSlackText(
             href={`${SLACK_WORKSPACE_URL}/team/${id}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="slack-mention font-medium text-blue-600 hover:underline"
+            className={`slack-mention ${MENTION_PILL}`}
           >
-            @{user?.name ?? fallback}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={`https://cachet.dunkirk.sh/users/${id}/r`}
+              alt=""
+              width={16}
+              height={16}
+              className="size-4 rounded-full object-cover"
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+            {user?.name ?? fallback}
           </a>
         );
       },
@@ -304,23 +320,23 @@ function parseSlackText(
           );
         }
         return (
-          <span className="inline-flex items-center gap-1">
+          <span key={key} className={`slack-channel ${MENTION_PILL} pl-1.5`}>
+            <HashIcon className="size-3.5 shrink-0 opacity-70" />
             <a
-              key={key}
               href={`${SLACK_WORKSPACE_URL}/archives/${id}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="slack-channel font-medium text-green-600 hover:underline"
+              className="hover:underline"
             >
-              #{channel?.name ?? fallback}
+              {channel?.name ?? fallback}
             </a>
             {channel?.programId && (
               <Link
                 href={`/dashboard/programs/${channel.programId}`}
                 title="Open program home"
-                className="inline-flex items-center text-green-600 hover:text-green-700"
+                className="-mr-1 ml-0.5 inline-flex items-center rounded-full p-0.5 opacity-70 transition-colors hover:bg-current/15 hover:opacity-100"
               >
-                <ArrowRightIcon size={14} />
+                <ArrowRightIcon className="size-3" />
               </Link>
             )}
           </span>
@@ -330,10 +346,7 @@ function parseSlackText(
     {
       re: /<!(here|channel|everyone)>/,
       render: (m, key) => (
-        <span
-          key={key}
-          className="slack-mention font-medium text-blue-600"
-        >
+        <span key={key} className={`slack-mention ${MENTION_PILL}`}>
           @{m[1]}
         </span>
       ),
@@ -343,10 +356,7 @@ function parseSlackText(
       render: (m, key) => {
         const fallback = m[2] ?? m[1];
         return (
-          <span
-            key={key}
-            className="slack-mention font-medium text-blue-600"
-          >
+          <span key={key} className={`slack-mention ${MENTION_PILL}`}>
             @{fallback}
           </span>
         );

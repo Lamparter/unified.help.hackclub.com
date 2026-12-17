@@ -24,6 +24,7 @@ import {
   CircleDashedIcon,
   CircleIcon,
   ClockIcon,
+  HashIcon,
   PlusIcon,
   RefreshCwIcon,
   ReplyIcon,
@@ -72,6 +73,10 @@ import { useRouter } from "next/navigation";
 import { useTicketList } from "../lib/ticket-list-context";
 import { useLocalStorageFlag } from "../lib/use-local-storage-flag";
 import TicketNavigationBar from "./ticket-navigation-bar";
+import {
+  searchSlackChannels,
+  searchSlackUsers,
+} from "../lib/resolve-slack-entity";
 
 const AUTO_ADVANCE_STORAGE_KEY = "ticket-auto-advance";
 
@@ -81,8 +86,38 @@ type PendingMessage = {
   programId: string;
   text: string;
   internal: boolean;
+  resolve: boolean;
   dateCreated: Date;
 };
+
+type MentionOption = {
+  kind: "user" | "channel";
+  id: string;
+  name: string;
+  detail?: string;
+};
+
+type MentionState = {
+  trigger: "@" | "#";
+  query: string;
+  // Offsets of the trigger character and the caret in the message text.
+  start: number;
+  end: number;
+};
+
+// Matches an "@" or "#" starting a word, with the partial name typed after it.
+const MENTION_TRIGGER_RE = /(^|\s)([@#])([^\s@#<>]*)$/;
+
+// Swaps the "@name" / "#name" labels inserted from the mention menu for Slack's
+// mention syntax, so the text is stored and posted as real mentions.
+function expandMentions(text: string, tokens: Map<string, string>) {
+  if (tokens.size === 0) return text;
+  const labels = [...tokens.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(?:${labels.join("|")})(?![\\w-])`, "g");
+  return text.replace(pattern, (match) => tokens.get(match) ?? match);
+}
 
 const TICKET_STATUS: Record<
   number,
@@ -291,6 +326,12 @@ export default function TicketUI({
   const attachmentsByMessage = attachmentsData?.attachments ?? {};
 
   const [message, setMessage] = useState("");
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const [mention, setMention] = useState<MentionState | null>(null);
+  const [mentionResults, setMentionResults] = useState<MentionOption[]>([]);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  // Maps labels inserted from the mention menu ("@name") to Slack's syntax.
+  const mentionTokens = useRef(new Map<string, string>());
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
   // Chains sends so they reach the server one at a time, in the order they were sent.
   const sendQueue = useRef<Promise<void>>(Promise.resolve());
@@ -520,14 +561,110 @@ export default function TicketUI({
     }
   }
 
-  function handlePostMessage() {
+  const mentionTrigger = mention?.trigger;
+  const mentionText = mention?.query.trim() ?? "";
+  useEffect(() => {
+    if (!mentionTrigger || mentionText.length < 2) return;
+    let cancelled = false;
+    const timeout = setTimeout(async () => {
+      const results: MentionOption[] =
+        mentionTrigger === "@"
+          ? await searchSlackUsers(mentionText)
+              .then((users) =>
+                users
+                  .filter((u) => u.name)
+                  .map((u) => ({
+                    kind: "user" as const,
+                    id: u.id,
+                    name: u.name,
+                    detail: u.realName || u.displayName || undefined,
+                  })),
+              )
+              .catch(() => [])
+          : await searchSlackChannels(mentionText)
+              .then((channels) =>
+                channels
+                  .filter((c) => c.name)
+                  .map((c) => ({
+                    kind: "channel" as const,
+                    id: c.id,
+                    name: c.name,
+                  })),
+              )
+              .catch(() => []);
+      if (!cancelled) {
+        setMentionResults(results.slice(0, 8));
+        setMentionIndex(0);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [mentionTrigger, mentionText]);
+
+  const showMentions =
+    mention !== null && mentionText.length >= 2 && mentionResults.length > 0;
+  const activeMentionIndex = Math.min(
+    mentionIndex,
+    Math.max(mentionResults.length - 1, 0),
+  );
+
+  function handleMessageChange(value: string, caret: number) {
+    setMessage(value);
+    const match = MENTION_TRIGGER_RE.exec(value.slice(0, caret));
+    setMention(
+      match
+        ? {
+            trigger: match[2] as "@" | "#",
+            query: match[3],
+            start: caret - match[2].length - match[3].length,
+            end: caret,
+          }
+        : null,
+    );
+  }
+
+  function insertMention(option: MentionOption) {
+    if (!mention) return;
+    const label = `${mention.trigger}${option.name}`;
+    const token =
+      option.kind === "user"
+        ? `<@${option.id}|${option.name}>`
+        : `<#${option.id}|${option.name}>`;
+    mentionTokens.current.set(label, token);
+    setMessage(
+      `${message.slice(0, mention.start)}${label} ${message.slice(mention.end)}`,
+    );
+    setMention(null);
+    const caret = mention.start + label.length + 1;
+    requestAnimationFrame(() => {
+      messageRef.current?.focus();
+      messageRef.current?.setSelectionRange(caret, caret);
+    });
+  }
+
+  // Resolving is only offered for public replies, matching the Resolve button's permissions.
+  const canPostAndResolve =
+    !!ticket &&
+    isAdmin &&
+    ticket.program.allowResolver &&
+    ticket.status !== 2 &&
+    !internalNote;
+
+  function handlePostMessage({ resolve = false }: { resolve?: boolean } = {}) {
     if (!ticket || message.length === 0) return;
+    if (resolve && !canPostAndResolve) return;
+    const text = expandMentions(message, mentionTokens.current);
+    mentionTokens.current.clear();
+    setMention(null);
     const pending: PendingMessage = {
       id: crypto.randomUUID(),
       ticketId: ticket.id,
       programId: ticket.programId,
-      text: message,
+      text,
       internal: internalNote,
+      resolve,
       dateCreated: new Date(),
     };
     setPendingMessages((prev) => [...prev, pending]);
@@ -558,6 +695,23 @@ export default function TicketUI({
             indicator: <CheckIcon />,
           },
         );
+        if (pending.resolve) {
+          try {
+            await resolveTicket(pending.ticketId);
+            toast(
+              "This ticket has been resolved. It may take some time to update.",
+              {
+                indicator: <CheckIcon />,
+              },
+            );
+          } catch (e) {
+            toast("The message was posted, but the ticket could not be resolved.", {
+              indicator: <TriangleAlertIcon />,
+              variant: "danger",
+            });
+            console.error(e);
+          }
+        }
       }
       await mutate();
       setPendingMessages((prev) => prev.filter((m) => m.id !== pending.id));
@@ -1331,26 +1485,111 @@ export default function TicketUI({
               {slackAuthenticated ? (
                 <div className="flex flex-col gap-2 w-full">
                   <div className="flex gap-3 items-center">
-                    <TextArea
-                      className="w-full"
-                      rows={1}
-                      placeholder={
-                        internalNote ? "Add an internal note..." : "Reply..."
-                      }
-                      onChange={(e) => setMessage(e.target.value)}
-                      value={message}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          if (message.length > 0) {
-                            handlePostMessage();
-                          }
+                    <div className="relative min-w-0 w-full">
+                      {showMentions && (
+                        <div
+                          role="listbox"
+                          aria-label="Mention suggestions"
+                          className="absolute bottom-full left-0 right-0 z-20 mb-2 flex max-h-72 flex-col gap-0.5 overflow-y-auto rounded-2xl border bg-surface p-1.5 shadow-surface"
+                        >
+                          {mentionResults.map((option, i) => (
+                            <button
+                              key={`${option.kind}-${option.id}`}
+                              type="button"
+                              role="option"
+                              aria-selected={i === activeMentionIndex}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                insertMention(option);
+                              }}
+                              onMouseEnter={() => setMentionIndex(i)}
+                              className={`flex w-full min-w-0 items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                                i === activeMentionIndex ? "bg-default" : ""
+                              }`}
+                            >
+                              {option.kind === "user" ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={`https://cachet.dunkirk.sh/users/${option.id}/r`}
+                                  alt=""
+                                  className="size-7 shrink-0 rounded-full object-cover"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = "none";
+                                  }}
+                                />
+                              ) : (
+                                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-soft-foreground">
+                                  <HashIcon className="size-3.5" />
+                                </span>
+                              )}
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate text-sm font-medium">
+                                  {option.kind === "user" ? "@" : "#"}
+                                  {option.name}
+                                </span>
+                                {option.detail && (
+                                  <span className="truncate text-xs text-muted">
+                                    {option.detail}
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <TextArea
+                        ref={messageRef}
+                        className="w-full"
+                        rows={1}
+                        placeholder={
+                          internalNote ? "Add an internal note..." : "Reply..."
                         }
-                      }}
-                      variant="secondary"
-                    />
+                        onChange={(e) =>
+                          handleMessageChange(
+                            e.target.value,
+                            e.target.selectionStart ?? e.target.value.length,
+                          )
+                        }
+                        onBlur={() => setMention(null)}
+                        value={message}
+                        onKeyDown={(e) => {
+                          if (showMentions) {
+                            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                              e.preventDefault();
+                              const step = e.key === "ArrowDown" ? 1 : -1;
+                              setMentionIndex(
+                                (activeMentionIndex +
+                                  step +
+                                  mentionResults.length) %
+                                  mentionResults.length,
+                              );
+                              return;
+                            }
+                            if (e.key === "Enter" || e.key === "Tab") {
+                              e.preventDefault();
+                              insertMention(mentionResults[activeMentionIndex]);
+                              return;
+                            }
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setMention(null);
+                              return;
+                            }
+                          }
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            if (message.length > 0) {
+                              handlePostMessage({
+                                resolve: (e.metaKey || e.ctrlKey) && canPostAndResolve,
+                              });
+                            }
+                          }
+                        }}
+                        variant="secondary"
+                      />
+                    </div>
                     <Button
-                      onClick={handlePostMessage}
+                      onClick={() => handlePostMessage()}
                       isDisabled={message.length === 0}
                     >
                       {internalNote ? (
@@ -1365,6 +1604,24 @@ export default function TicketUI({
                         </>
                       )}
                     </Button>
+                    {canPostAndResolve && (
+                      <Tooltip delay={0}>
+                        <Tooltip.Trigger>
+                          <Button
+                            variant="secondary"
+                            onClick={() => handlePostMessage({ resolve: true })}
+                            isDisabled={message.length === 0}
+                            aria-keyshortcuts="Control+Enter Meta+Enter"
+                          >
+                            <CheckIcon />
+                            Send & resolve
+                          </Button>
+                        </Tooltip.Trigger>
+                        <Tooltip.Content>
+                          Send and resolve (⌘/Ctrl + Enter)
+                        </Tooltip.Content>
+                      </Tooltip>
+                    )}
                   </div>
                   <Checkbox
                     isSelected={internalNote}
@@ -1402,7 +1659,7 @@ export default function TicketUI({
                     </Alert.Description>
                   </Alert.Content>
                 </Alert>
-              )}
+              )}  
             </div>
           )}
         </>
