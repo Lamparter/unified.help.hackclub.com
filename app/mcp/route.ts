@@ -3,7 +3,7 @@ import { auth } from "@/app/lib/auth";
 import { registerPrompts } from "@/app/lib/mcp/prompts";
 import { registerTools } from "@/app/lib/mcp/tools";
 
-// Unified Help's MCP server. Clients connect to <BETTER_AUTH_URL>/api/mcp and
+// Unified Help's MCP server. Clients connect to <BETTER_AUTH_URL>/mcp and
 // sign in with OAuth (better-auth's mcp plugin); every tool acts as that user.
 const handler = createMcpHandler(
   (server) => {

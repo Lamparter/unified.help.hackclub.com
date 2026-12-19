@@ -249,12 +249,12 @@ export const auth = betterAuth({
         },
       ],
     }),
-    // OAuth provider for MCP clients (see app/api/mcp/route.ts). Clients
+    // OAuth provider for MCP clients (see app/mcp/route.ts). Clients
     // register dynamically and users sign in through the normal Hack Club
     // login on /mcp/login, after which better-auth resumes the authorization.
     mcp({
       loginPage: "/mcp/login",
-      resource: `${(process.env["BETTER_AUTH_URL"] ?? "").replace(/\/+$/, "")}/api/mcp`,
+      resource: `${(process.env["BETTER_AUTH_URL"] ?? "").replace(/\/+$/, "")}/mcp`,
     }),
   ],
 });
