@@ -102,7 +102,7 @@ export type SidebarSearchResponse = {
 };
 
 export type ProgramTicketsResponse = {
-  tickets: TicketDetailed[];
+  tickets: (TicketDetailed & { needsReply: boolean })[];
   total: number;
 };
 

@@ -792,10 +792,8 @@ export default function TicketUI({
       if (!ticket) return;
       const next =
         currentIndex === -1 ? undefined : listItems[currentIndex + 1];
-      await optimisticTicketUpdate(resolveTicket(ticket.id), (t) => ({
-        ...t,
-        status: 2,
-      }));
+      await resolveTicket(ticket.id);
+      await mutate();
       advanceAfterResolve(ticket.id, next);
       toast("This ticket has been resolved. It may take some time to update.", {
         indicator: <CheckIcon />,

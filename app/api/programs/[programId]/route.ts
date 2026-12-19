@@ -82,6 +82,16 @@ export async function GET(
           replies: true,
         },
       },
+      replies: {
+        where: { slackUser: { isBot: false } },
+        orderBy: { dateCreated: "desc" },
+        take: 1,
+        select: {
+          slackUser: {
+            select: { programs: { select: { id: true } } },
+          },
+        },
+      },
     },
     orderBy,
     skip: ((Number(page) || 1) - 1) * ITEMS_PER_PAGE,
@@ -95,9 +105,20 @@ export async function GET(
   });
   if (!tickets)
     return jsonResponse({ status: "Not found" }, { status: 404 });
+  // A ticket needs a reply from us when it's unresolved and its latest human message
+  // wasn't sent by one of the program's helpers (the ticket author counts as the requester).
+  const ticketsWithNeedsReply = tickets.map(({ replies, ...ticket }) => {
+    const lastReplyByHelper =
+      replies[0]?.slackUser.programs.some((p) => p.id === ticket.programId) ??
+      false;
+    return {
+      ...ticket,
+      needsReply: ticket.status !== 2 && !lastReplyByHelper,
+    };
+  });
   return jsonResponse(
     {
-      tickets: tickets,
+      tickets: ticketsWithNeedsReply,
       total: count,
     },
   );

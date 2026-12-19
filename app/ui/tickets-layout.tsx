@@ -877,6 +877,11 @@ export default function TicketsLayout({
                           {isNewTicket ? "New" : `${unread} new`}
                         </Chip>
                       )}
+                      {ticket.needsReply && (
+                        <Chip size="sm" color="warning" variant="primary">
+                          Needs reply
+                        </Chip>
+                      )}
                     </div>
                   </Card>
                 </Link>
