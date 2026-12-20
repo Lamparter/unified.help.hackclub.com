@@ -11,6 +11,7 @@ import { throwIfNoAuth } from "./data";
 import { buildScraperUrl } from "./scraper";
 import { requireWebActor } from "./session";
 import * as ticketService from "./services/tickets";
+import * as aiClientService from "./services/ai-clients";
 
 // most of the HC CDN implementation was created with AI
 
@@ -728,4 +729,19 @@ export async function deleteTicket(ticketId: string) {
     ticketId,
   );
   redirect(`/dashboard/programs/${programId}`);
+}
+
+// Connected AI (MCP) clients, managed from /dashboard/ai-clients. Each user
+// can only revoke their own tokens.
+export async function revokeAiClient(clientId: string) {
+  const actor = await requireWebActor();
+  if (typeof clientId !== "string" || !clientId) throw new Error("bad client");
+  await aiClientService.revokeAiClient(actor.userId, clientId);
+  revalidatePath("/dashboard/ai-clients");
+}
+
+export async function revokeAllAiClients() {
+  const actor = await requireWebActor();
+  await aiClientService.revokeAllAiClients(actor.userId);
+  revalidatePath("/dashboard/ai-clients");
 }
